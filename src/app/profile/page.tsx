@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
+import { AppTabs } from "@/components/app-tabs";
 import { AppToast } from "@/components/app-toast";
 import { ProfileEditDrawer } from "@/components/profile-edit-drawer";
 import { useAuth } from "@/lib/auth-context";
@@ -249,6 +250,9 @@ export default function ProfilePage() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionResponse | null>(null);
   const [subLoading, setSubLoading] = useState(true);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [upgradeBusy, setUpgradeBusy] = useState<"price_monthly" | "price_yearly" | null>(null);
 
   const displayName = getProfileString(profile, "name");
   const displayWork = getProfileString(profile, "career");
@@ -338,6 +342,57 @@ export default function ProfilePage() {
     router.push("/login");
   }
 
+  async function upgrade(priceId: "price_monthly" | "price_yearly"): Promise<void> {
+    const plan = priceId === "price_monthly" ? "monthly" : "yearly";
+    if (subscription?.status === "active" && subscription.plan === plan) return;
+    if (subscription?.status === "active") {
+      setUpgradeBusy(priceId);
+      try {
+        const res = await fetch("/api/stripe/portal", { method: "POST" });
+        const data = (await res.json()) as { url?: string; error?: string };
+        if (!res.ok || !data.url) throw new Error(data.error ?? "Could not open billing");
+        window.location.href = data.url;
+      } catch (err) {
+        setToastMessage(err instanceof Error ? err.message : "Something went wrong");
+        setUpgradeBusy(null);
+      }
+      return;
+    }
+
+    setUpgradeBusy(priceId);
+    try {
+      const res = await fetch("/api/stripe/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ priceId }),
+      });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) throw new Error(data.error ?? "Checkout failed");
+      window.location.href = data.url;
+    } catch (err) {
+      setToastMessage(err instanceof Error ? err.message : "Something went wrong");
+      setUpgradeBusy(null);
+    }
+  }
+
+  async function deleteAccount(): Promise<void> {
+    setDeleting(true);
+    try {
+      const res = await fetch("/api/auth/delete-account", { method: "POST" });
+      if (!res.ok) throw new Error("Couldn't delete this account.");
+      await signOut();
+      router.push("/login");
+    } catch (err) {
+      setToastMessage(err instanceof Error ? err.message : "Couldn't delete this account.");
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
+  }
+
+  const trialDays = subscription?.status === "trialing" ? subscription.trialDaysLeft : null;
+  const trialActive = trialDays != null && trialDays > 0;
+  const trialWidth = trialDays == null ? 0 : Math.max(0, Math.min(100, Math.round((trialDays / 7) * 100)));
+
   if (loading || !user) {
     return (
       <div className="profile-page">
@@ -360,11 +415,21 @@ export default function ProfilePage() {
         >
           ←
         </button>
-        <h1 className="profile-page__title">Profile</h1>
+        <h1 className="profile-page__title">You</h1>
       </header>
 
-      <div className="profile-page__avatar" aria-hidden="true">
-        {getInitial(displayName)}
+      <div className="profile-page__identity">
+        <div className="profile-page__avatar" aria-hidden="true">
+          {getInitial(displayName)}
+        </div>
+        <div>
+          <p className="profile-page__email">{displayEmail || "—"}</p>
+          {trialDays != null ? (
+            <p className="profile-page__trial">
+              Free trial · {trialDays} day{trialDays === 1 ? "" : "s"} left
+            </p>
+          ) : null}
+        </div>
       </div>
 
       <section className="profile-section">
@@ -386,12 +451,64 @@ export default function ProfilePage() {
           <span className="profile-row__label">Login method</span>
           <span className="profile-row__value">{getLoginMethod(user)}</span>
         </div>
+        <button type="button" className="profile-delete" onClick={() => setConfirmDelete(true)}>
+          Delete account
+        </button>
       </section>
 
-      {/* 订阅 Plan 入口：按 /api/subscription 状态渲染 */}
-      <section className="profile-section">
+      <section className="profile-section" aria-busy={subLoading}>
         <h2 className="profile-section__heading">PLAN</h2>
-        <PlanCard sub={subscription} loading={subLoading} onToast={setToastMessage} />
+        <article className={`profile-offer ${trialActive ? "profile-offer--active" : ""}`}>
+          <div className="profile-offer__head">
+            <div className="profile-offer__copy">
+              <p className="profile-offer__name">Free trial</p>
+              <p className="profile-offer__meta">7 days · no card needed</p>
+            </div>
+            {trialActive ? <span className="profile-offer__badge">ACTIVE</span> : null}
+          </div>
+          {trialDays != null ? (
+            <>
+              <div className="profile-offer__track" aria-hidden="true">
+                <span style={{ width: `${trialWidth}%` }} />
+              </div>
+              <p className="profile-offer__left">{trialDays} of 7 days left</p>
+            </>
+          ) : null}
+        </article>
+        <article className="profile-offer">
+          <div className="profile-offer__head">
+            <div className="profile-offer__copy">
+              <p className="profile-offer__name">Monthly</p>
+              <p className="profile-offer__meta">$14.99 / month · cancel anytime</p>
+            </div>
+            <button
+              type="button"
+              className="profile-offer__upgrade"
+              disabled={upgradeBusy != null || (subscription?.status === "active" && subscription.plan === "monthly")}
+              onClick={() => void upgrade("price_monthly")}
+            >
+              {upgradeBusy === "price_monthly" ? "Opening…" : "Upgrade"}
+            </button>
+          </div>
+        </article>
+        <article className="profile-offer">
+          <div className="profile-offer__head">
+            <div className="profile-offer__copy">
+              <p className="profile-offer__name">
+                Annual <span className="profile-offer__off">50% off</span>
+              </p>
+              <p className="profile-offer__meta">$89.99 / year · $7.50 per month</p>
+            </div>
+            <button
+              type="button"
+              className="profile-offer__upgrade"
+              disabled={upgradeBusy != null || (subscription?.status === "active" && subscription.plan === "yearly")}
+              onClick={() => void upgrade("price_yearly")}
+            >
+              {upgradeBusy === "price_yearly" ? "Opening…" : "Upgrade"}
+            </button>
+          </div>
+        </article>
       </section>
 
       <section className="profile-section">
@@ -408,6 +525,19 @@ export default function ProfilePage() {
         Sign out
       </button>
 
+      {confirmDelete ? (
+        <div className="profile-confirm" role="dialog" aria-label="Delete account">
+          <p>Delete this account?</p>
+          <button type="button" disabled={deleting} onClick={() => void deleteAccount()}>
+            {deleting ? "Deleting…" : "Delete"}
+          </button>
+          <button type="button" className="profile-confirm__cancel" disabled={deleting} onClick={() => setConfirmDelete(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : null}
+
+      <AppTabs />
       <ProfileEditDrawer
         open={editField !== null}
         field={editField}

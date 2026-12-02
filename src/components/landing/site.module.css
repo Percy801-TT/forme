@@ -133,6 +133,16 @@
   transition: background 0.2s ease;
 }
 
+/* Links inherit the page's light text, which washes out on the sand button. */
+.page a.btn {
+  color: #1a1612;
+}
+
+.page a.btnDark,
+.page a.btnGhost {
+  color: var(--cream);
+}
+
 .btn:hover {
   background: #f6decc;
 }

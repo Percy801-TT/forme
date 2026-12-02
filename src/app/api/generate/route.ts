@@ -13,10 +13,14 @@ import {
   getMeditationWordCountRange,
   type MeditationDuration,
 } from "@/lib/prompts";
+import { findCategory, findScene } from "@/lib/scenes";
+import { createSupabaseRouteClient } from "@/lib/supabase-server";
+import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { sessionAudioUrl, uploadSessionAudio } from "@/lib/session-audio";
 import { countScriptWords, normalizePauseMarkers, scriptToDisplayLines } from "@/lib/script";
 
 const VOICE_ID = "moss_audio_43fecdad-3bce-11f1-a6d1-22fe355900ca";
-const VALID_DURATIONS: MeditationDuration[] = [5, 10, 15];
+const VALID_DURATIONS: MeditationDuration[] = [5, 10, 15, 20];
 const PARALLEL_SEGMENTS = 4;
 
 /** 本地测试：跳过 MiniMax，改用 public 下既有 mp3 的短片段 */
@@ -38,6 +42,31 @@ async function loadMockAudioHex(): Promise<string> {
 interface GenerateRequest {
   input: string;
   duration: number;
+  sceneCategory?: string | null;
+  sceneId?: string | null;
+  sceneGoal?: string | null;
+  voiceId?: string | null;
+  musicId?: string | null;
+  categoryId?: string | null;
+  sessionId?: string | null;
+}
+
+/** Appends the chosen situation when the listener picked a scene. */
+function scenePrompt(body: GenerateRequest): string {
+  if (typeof body.sceneId !== "string" || body.sceneId.length === 0) return "";
+  const categoryId = typeof body.sceneCategory === "string" ? body.sceneCategory : "";
+  const category = findCategory(categoryId);
+  const scene = findScene(categoryId, body.sceneId);
+  if (!category || !scene) return "";
+  const goal =
+    typeof body.sceneGoal === "string" && body.sceneGoal.trim().length > 0
+      ? body.sceneGoal.trim()
+      : scene.goal;
+  return [
+    `The listener chose this situation: ${category.name} — ${scene.name}.`,
+    `What they are after, in their own words: ${goal}.`,
+    "Write toward that state without promising it. Do not name the goal back to them more than once.",
+  ].join("\n");
 }
 
 /** Sentence cue scoped to one audio segment. Times are milliseconds. */
@@ -61,6 +90,7 @@ export interface GenerateResponse {
   duration: MeditationDuration;
   soundscape: "default";
   word_count: number;
+  session_id?: string;
 }
 
 type ProgressSender = (progress: number) => void;
@@ -78,15 +108,17 @@ function encodeSSE(event: string, data: unknown): Uint8Array {
 function buildInitialMessages(
   input: string,
   duration: MeditationDuration,
+  sceneNote: string,
 ): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
   const targetWords = getMeditationWordCount(duration);
   const { min, max } = getMeditationWordCountRange(duration);
+  const base = `${input}\n\nWrite a complete ${duration}-minute meditation script (~${targetWords} words, roughly ${min}-${max}). Cover Entry → Anchoring → Deconstruction → Outro in one pass from opening to closing. Insert <#4#> between every sentence.`;
 
   return [
     { role: "system", content: getMeditationSystemPrompt(duration) },
     {
       role: "user",
-      content: `${input}\n\nWrite a complete ${duration}-minute meditation script (~${targetWords} words, roughly ${min}-${max}). Cover Entry → Anchoring → Deconstruction → Outro in one pass from opening to closing. Insert <#4#> between every sentence.`,
+      content: sceneNote ? `${base}\n\n${sceneNote}` : base,
     },
   ];
 }
@@ -115,6 +147,7 @@ async function generateScript(
   input: string,
   duration: MeditationDuration,
   signal?: AbortSignal,
+  sceneNote = "",
 ): Promise<{ script: string; wordCount: number }> {
   throwIfAborted(signal);
 
@@ -125,7 +158,7 @@ async function generateScript(
   try {
     console.time("GPT");
     const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-    const messages = buildInitialMessages(input, duration);
+    const messages = buildInitialMessages(input, duration, sceneNote);
     const first = await requestScript(openai, messages);
     console.timeEnd("GPT");
 
@@ -286,6 +319,68 @@ async function generateAudioSegments(
   }
 }
 
+async function saveGeneratedSession(args: {
+  userId: string | null;
+  body: GenerateRequest;
+  input: string;
+  duration: MeditationDuration;
+  script: string;
+  segments: GenerateAudioSegment[];
+}): Promise<string | null> {
+  try {
+    if (!args.userId) return null;
+    const user = { id: args.userId };
+
+    const admin = getSupabaseAdmin();
+    const existingId =
+      typeof args.body.sessionId === "string" && args.body.sessionId.length > 0
+        ? args.body.sessionId
+        : null;
+    const row = {
+      user_id: user.id,
+      prompt: args.input,
+      script: args.script,
+      category_id: args.body.categoryId ?? args.body.sceneCategory ?? null,
+      scene_id: args.body.sceneId ?? null,
+      duration_sec: args.duration * 60,
+      voice_id: args.body.voiceId ?? null,
+      music_id: args.body.musicId ?? null,
+      play_position_sec: 0,
+    };
+
+    let sessionId = existingId;
+    if (existingId) {
+      const { error } = await admin
+        .from("sessions")
+        .update(row)
+        .eq("id", existingId)
+        .eq("user_id", user.id);
+      if (error) throw error;
+    } else {
+      const { data, error } = await admin
+        .from("sessions")
+        .insert(row)
+        .select("id")
+        .single();
+      if (error || !data) throw error ?? new Error("Session insert failed");
+      sessionId = data.id as string;
+    }
+    if (!sessionId) return null;
+
+    const bytes = await uploadSessionAudio(user.id, sessionId, args.segments);
+    const { error: urlError } = await admin
+      .from("sessions")
+      .update({ audio_url: sessionAudioUrl(sessionId), audio_bytes: bytes })
+      .eq("id", sessionId)
+      .eq("user_id", user.id);
+    if (urlError) throw urlError;
+    return sessionId;
+  } catch (error) {
+    console.error("[generate] session save failed:", error);
+    return null;
+  }
+}
+
 /**
  * POST handler — streams progress via SSE, then emits the final generation payload.
  */
@@ -310,7 +405,7 @@ export async function POST(request: Request): Promise<Response> {
 
   const duration = body.duration as MeditationDuration;
   if (!VALID_DURATIONS.includes(duration)) {
-    return new Response(JSON.stringify({ error: "Duration must be 5, 10, or 15 minutes" }), {
+    return new Response(JSON.stringify({ error: "Duration must be 5, 10, 15, or 20 minutes" }), {
       status: 400,
       headers: { "Content-Type": "application/json" },
     });
@@ -318,6 +413,16 @@ export async function POST(request: Request): Promise<Response> {
 
   const input = body.input.trim();
   const signal = request.signal;
+  let userId: string | null = null;
+  try {
+    const supabase = await createSupabaseRouteClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    userId = user?.id ?? null;
+  } catch (error) {
+    console.error("[generate] auth lookup failed:", error);
+  }
 
 
   const stream = new ReadableStream<Uint8Array>({
@@ -331,7 +436,12 @@ export async function POST(request: Request): Promise<Response> {
         console.time("generate total");
 
         console.time("GPT phase");
-        const { script: rawScript } = await generateScript(input, duration, signal);
+        const { script: rawScript } = await generateScript(
+          input,
+          duration,
+          signal,
+          scenePrompt(body),
+        );
         console.timeEnd("GPT phase");
 
         if (typeof rawScript !== "string" || rawScript.trim().length === 0) {
@@ -366,6 +476,16 @@ export async function POST(request: Request): Promise<Response> {
           soundscape: "default",
           word_count: wordCount,
         };
+
+        const sessionId = await saveGeneratedSession({
+          userId,
+          body,
+          input,
+          duration,
+          script,
+          segments,
+        });
+        if (sessionId) payload.session_id = sessionId;
 
         controller.enqueue(encodeSSE("complete", payload));
         controller.enqueue(encodeSSE("progress", { progress: 100 }));

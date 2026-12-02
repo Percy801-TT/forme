@@ -7,13 +7,14 @@ export const CRISIS_INTERVENTION_MESSAGE =
   "I'm not equipped to help with what you're going through right now. You're not alone. 988 Suicide & Crisis Lifeline: Call or text 988. Crisis Text Line: Text HOME to 741741.";
 
 /** Supported meditation durations in minutes. */
-export type MeditationDuration = 5 | 10 | 15;
+export type MeditationDuration = 5 | 10 | 15 | 20;
 
 /** Target word counts per meditation duration (accounts for slow TTS and pauses). */
 export const MEDITATION_WORD_COUNTS: Record<MeditationDuration, number> = {
   5: 300,
   10: 800,
   15: 1200,
+  20: 1600,
 };
 
 /** Approximate word-count ranges per duration (guidance for GPT, not enforced server-side). */
@@ -24,6 +25,7 @@ export const MEDITATION_WORD_COUNT_RANGES: Record<
   5: { min: 280, max: 320 },
   10: { min: 750, max: 850 },
   15: { min: 1100, max: 1300 },
+  20: { min: 1500, max: 1700 },
 };
 
 /** Spoken length accepted for a 10-minute session, in seconds. */
@@ -34,6 +36,7 @@ export const MEDITATION_PAUSE_COUNTS: Record<MeditationDuration, { min: number; 
   5: { min: 8, max: 10 },
   10: { min: 12, max: 15 },
   15: { min: 15, max: 20 },
+  20: { min: 18, max: 24 },
 };
 
 /**

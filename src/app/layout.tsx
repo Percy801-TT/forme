@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { AuthProvider } from "@/lib/auth-context";
+import { AudioCacheRegistrar } from "@/components/audio-cache";
 import "./globals.css";
 
 const inter = Inter({
@@ -40,7 +41,10 @@ export default function RootLayout({
         <meta name="apple-mobile-web-app-capable" content="yes" />
       </head>
       <body className="flex min-h-dvh flex-col bg-background font-sans text-foreground">
-        <AuthProvider>{children}</AuthProvider>
+        <AuthProvider>
+          <AudioCacheRegistrar />
+          {children}
+        </AuthProvider>
         {/* TODO: 上线前删除 Eruda 调试工具 */}
         <script src="https://cdn.jsdelivr.net/npm/eruda" />
         <script

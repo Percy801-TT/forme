@@ -1,18 +1,17 @@
 /**
- * For Me session screen at /input — input, duration, and meditation generation.
- * Guests are sent to /login. Visual treatment stays the app shell.
+ * For Me session screen at /input — scene, writing, generation, and listening.
+ * Guests are sent to /login.
  */
 
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { GenerateResponse } from "@/app/api/generate/route";
 import type { ValidateResponse } from "@/app/api/validate/route";
 import { AppToast } from "@/components/app-toast";
 import { WelcomeToast } from "@/components/welcome-toast";
-import { useAuth, type Profile } from "@/lib/auth-context";
+import { useAuth } from "@/lib/auth-context";
 import { ensureAudioContextInUserGesture, fetchAndDecodeAudioBuffer, getSharedAudioContext, prepareVoiceBuffers } from "@/lib/audio";
 import {
   guardAmbientPosition,
@@ -29,8 +28,12 @@ import {
 } from "@/lib/mediaSession";
 import { getCurrentLyricLineIndex, lyricLinesFromSegmentCues, parseScriptIntoLyricLines } from "@/lib/script";
 import { TEN_MINUTE_AUDIO_RANGE_SEC, type MeditationDuration } from "@/lib/prompts";
+import { AppTabs } from "@/components/app-tabs";
+import { cacheSessionAudio, dropCachedAudio } from "@/components/audio-cache";
+import { SessionHome, type RecentSession } from "@/components/session-home";
+import { readSessionList, writeSessionList, type CachedSessionList } from "@/lib/session-list-cache";
+import styles from "./flow.module.css";
 
-const DURATION_OPTIONS: MeditationDuration[] = [5, 10, 15];
 const DEFAULT_SOUNDSCAPE = "/soundscapes/miromaxmusic-a-meditations-462553-32k-loop.mp3";
 const VOICE_VOLUME = 1.0;
 const AMBIENT_VOLUME = 0.25;
@@ -74,109 +77,7 @@ function markPlaybackActive(): void {
   }
 }
 
-const LOADING_PHASES = [
-  "Understanding how you feel...",
-  "Crafting your meditation...",
-  "Creating your voice...",
-  "Almost ready...",
-] as const;
-
-type AppState = "idle" | "loading" | "result" | "error";
-
-function getNameInitial(profile: Profile | null): string {
-  const name = profile?.name;
-  if (typeof name === "string" && name.trim()) {
-    return name.trim().charAt(0).toUpperCase();
-  }
-  return "·";
-}
-
-/** 从 profile 读取展示用昵称；无昵称时回退为 friend */
-function getProfileName(profile: Record<string, unknown> | null): string {
-  const name = profile?.name;
-  return typeof name === "string" && name.trim() ? name.trim() : "friend";
-}
-
-/**
- * 输入页顶部栏：左侧欢迎语，右侧头像入口（进入 Profile）。
- */
-function InputScreenTopBar() {
-  const { profile } = useAuth();
-  const displayName = getProfileName(profile);
-
-  return (
-    <header className="input-screen__topbar">
-      <p className="input-screen__welcome">Welcome, {displayName}</p>
-      <Link
-        href="/profile"
-        className="input-screen__user-entry input-screen__user-entry--avatar"
-        aria-label="Open profile"
-      >
-        {getNameInitial(profile)}
-      </Link>
-    </header>
-  );
-}
-
-interface ComposeScreenProps {
-  input: string;
-  duration: MeditationDuration;
-  error: string | null;
-  onInputChange: (value: string) => void;
-  onDurationChange: (duration: MeditationDuration) => void;
-  onGenerate: () => void;
-}
-
-/**
- * 已登录用户的需求输入页（登录/注册后的默认落地页）。
- * 不再经过 Welcome / Start a Meditation 中间页。
- */
-function ComposeScreen({
-  input,
-  duration,
-  error,
-  onInputChange,
-  onDurationChange,
-  onGenerate,
-}: ComposeScreenProps) {
-  return (
-    <div className="app-screen input-screen">
-      <InputScreenTopBar />
-
-      <p className="input-screen__subtitle">Made for this moment.</p>
-
-      <textarea
-        value={input}
-        onChange={(e) => onInputChange(e.target.value)}
-        placeholder="How are you feeling right now?"
-        className="input-screen__textarea"
-      />
-
-      <div className="input-screen__duration">
-        {DURATION_OPTIONS.map((mins) => (
-          <button
-            key={mins}
-            type="button"
-            onClick={() => onDurationChange(mins)}
-            className={`input-screen__duration-btn ${
-              duration === mins ? "input-screen__duration-btn--active" : ""
-            }`}
-          >
-            {mins} min
-          </button>
-        ))}
-      </div>
-
-      <div className="input-screen__actions">
-        <button type="button" onClick={onGenerate} className="input-screen__generate">
-          Generate
-        </button>
-      </div>
-
-      {error && <p className="input-screen__error">{error}</p>}
-    </div>
-  );
-}
+type FlowStep = "index" | "generating" | "listening";
 
 interface MeditationPlayerProps {
   script: string;
@@ -185,7 +86,17 @@ interface MeditationPlayerProps {
   segmentDurations: number[];
   ambientUrl: string;
   playbackSessionId: number;
-  onBack: () => void;
+  lines: string[];
+  meta: string;
+  title: string | null;
+  onAnother: () => void;
+  initialPositionSec?: number;
+  saved?: boolean;
+  downloaded?: boolean;
+  onPosition?: (seconds: number) => void;
+  onToggleSaved?: () => void;
+  onToggleDownload?: () => void;
+  onShare?: () => void;
 }
 
 /** Maps generation failures to copy the listener can act on. */
@@ -207,17 +118,6 @@ function userFacingGenerateError(err: unknown): string {
   return "Audio generation failed. Please try again.";
 }
 
-/** Returns lyric line opacity based on distance from the current line. */
-function getLineOpacity(lineIndex: number, currentIndex: number): number {
-  if (lineIndex === currentIndex) return 1;
-
-  const abs = Math.abs(lineIndex - currentIndex);
-  if (abs === 1) return 0.4;
-  if (abs === 2) return 0.22;
-  if (abs === 3) return 0.12;
-  return 0.06;
-}
-
 /**
  * Formats seconds as mm:ss for the player time display.
  */
@@ -226,6 +126,11 @@ function formatTime(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = Math.floor(seconds % 60);
   return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function recentDuration(seconds: number): string {
+  const minutes = Math.round(seconds / 60);
+  return minutes > 0 ? `${minutes} min` : "";
 }
 
 /**
@@ -238,13 +143,25 @@ function MeditationPlayer({
   segmentDurations: initialSegmentDurations,
   ambientUrl,
   playbackSessionId,
-  onBack,
+  lines,
+  meta,
+  title,
+  onAnother,
+  initialPositionSec = 0,
+  saved = false,
+  downloaded = false,
+  onPosition,
+  onToggleSaved,
+  onToggleDownload,
+  onShare,
 }: MeditationPlayerProps) {
   const voiceBufferRef = useRef<AudioBuffer | null>(voiceBuffer);
   const voiceSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const voiceGainRef = useRef<GainNode | null>(null);
   const voiceScheduledAtRef = useRef(0);
-  const voiceOffsetRef = useRef(matchingPlaybackSnapshot(playbackSessionId)?.voice ?? 0);
+  const voiceOffsetRef = useRef(
+    matchingPlaybackSnapshot(playbackSessionId)?.voice ?? initialPositionSec,
+  );
   const ambientBufferRef = useRef<AudioBuffer | null>(null);
   const ambientSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const ambientGainRef = useRef<GainNode | null>(null);
@@ -256,7 +173,9 @@ function MeditationPlayer({
   const fadeOutTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isFadingOutRef = useRef(false);
   const isPlayingRef = useRef(false);
-  const lastVoicePositionRef = useRef(matchingPlaybackSnapshot(playbackSessionId)?.voice ?? 0);
+  const lastVoicePositionRef = useRef(
+    matchingPlaybackSnapshot(playbackSessionId)?.voice ?? initialPositionSec,
+  );
   const lastAmbientPositionRef = useRef(matchingPlaybackSnapshot(playbackSessionId)?.ambient ?? 0);
   const lockSuspendedRef = useRef(matchingPlaybackSnapshot(playbackSessionId)?.playing ?? false);
   const backgroundSnapshotRef = useRef<BackgroundSnapshot | null>(null);
@@ -278,7 +197,20 @@ function MeditationPlayer({
     if (!restored || duration <= 0) return 0;
     return restored.voice / duration;
   });
-  const [currentTime, setCurrentTime] = useState(() => restored?.voice ?? 0);
+  const [currentTime, setCurrentTime] = useState(() => restored?.voice ?? initialPositionSec);
+  const currentTimeRef = useRef(currentTime);
+  currentTimeRef.current = currentTime;
+
+  useEffect(() => {
+    if (!onPosition) return;
+    const timer = window.setInterval(() => {
+      onPosition(currentTimeRef.current);
+    }, 5000);
+    return () => {
+      window.clearInterval(timer);
+      onPosition(currentTimeRef.current);
+    };
+  }, [onPosition]);
   const [ambientReady, setAmbientReady] = useState(false);
   const totalDuration = voiceBuffer.duration;
   const segmentDurations = initialSegmentDurations;
@@ -1189,75 +1121,108 @@ function MeditationPlayer({
     isSeekingRef.current = false;
   };
 
+  const spoken =
+    lines.length > 0
+      ? lines
+      : script
+          .replace(/<#\d+#>/g, " ")
+          .split(/\n+/)
+          .map((line) => line.trim())
+          .filter(Boolean);
+  const played = Math.min(100, Math.max(0, progress * 100));
+
   return (
-    <div className="app-screen player-screen">
-      <button
-        type="button"
-        onClick={() => {
-          discardSnapshotRef.current = true;
-          discardPlaybackSnapshot();
-          onBack();
-        }}
-        className="player-screen__back"
-        aria-label="Back"
-      >
-        ←
-      </button>
-
-      <div ref={viewportRef} className="lyrics-viewport">
-        <div className="lyrics-fade-top" />
-        <div className="lyrics-fade-bottom" />
-        <div ref={scrollInnerRef} className="lyrics-scroll">
-          {lyricLines.map((line, index) => {
-            const isCurrent = index === currentLineIndex;
-            const opacity = getLineOpacity(index, currentLineIndex);
-
-            return (
-              <div
-                key={`${index}-${line.text.slice(0, 24)}`}
-                ref={(el) => {
-                  lineRefs.current[index] = el;
-                }}
-                className={`lyrics-line ${isCurrent ? "lyrics-line--current" : "lyrics-line--other"}`}
-                style={{ opacity: isCurrent ? 1 : opacity }}
-              >
-                {line.text}
-              </div>
-            );
-          })}
+    <div className={styles.step}>
+      <p className={styles.meta}>{meta}</p>
+      {title ? <h1 className={styles.listenTitle}>{title}</h1> : null}
+      <div ref={viewportRef} className={styles.lyricViewport}>
+        <div ref={scrollInnerRef} className={styles.lyricScroll}>
+          {(lyricLines.length > 0 ? lyricLines.map((line) => line.text) : spoken).map((line, index) => (
+            <p
+              key={`${index}-${line.slice(0, 24)}`}
+              ref={(node) => {
+                lineRefs.current[index] = node;
+              }}
+              className={index === currentLineIndex ? styles.lyricCurrent : styles.lyricOther}
+            >
+              {line}
+            </p>
+          ))}
         </div>
       </div>
-
-      <div className="player-screen__seek">
-        <span className="player-time">{formatTime(currentTime)}</span>
-        <input
-          type="range"
-          min={0}
-          max={totalDuration || 0}
-          step={0.1}
-          value={currentTime}
-          disabled={totalDuration <= 0}
-          onChange={(e) => handleSeek(Number(e.target.value))}
-          onMouseDown={handleSeekStart}
-          onMouseUp={handleSeekEnd}
-          onTouchStart={handleSeekStart}
-          onTouchEnd={handleSeekEnd}
-          aria-label="Playback progress"
-          className="player-seek"
-        />
-        <span className="player-time player-time--end">{formatTime(totalDuration)}</span>
+      <p className={`${styles.kicker} ${styles.listenLabel}`}>Now listening</p>
+      <div className={styles.playerRow}>
+        <button
+          type="button"
+          onClick={handlePlayClick}
+          aria-label={isPlaying ? "Pause" : "Play"}
+          className={styles.play}
+        >
+          {isPlaying ? <span className={styles.pauseIcon} /> : <span className={styles.playIcon} />}
+        </button>
+        <div className={styles.track}>
+          <p className={styles.trackName}>Voice · ocean at dusk</p>
+          <div className={styles.bar}>
+            <span className={styles.barBase} />
+            <span className={styles.barFill} style={{ width: `${played}%` }} />
+            <input
+              type="range"
+              min={0}
+              max={totalDuration || 0}
+              step={0.1}
+              value={currentTime}
+              disabled={totalDuration <= 0}
+              onChange={(e) => handleSeek(Number(e.target.value))}
+              onMouseDown={handleSeekStart}
+              onMouseUp={handleSeekEnd}
+              onTouchStart={handleSeekStart}
+              onTouchEnd={handleSeekEnd}
+              aria-label="Playback progress"
+              className={styles.seek}
+            />
+          </div>
+          <div className={styles.times}>
+            <span>{formatTime(currentTime)}</span>
+            <span>{formatTime(totalDuration)}</span>
+          </div>
+        </div>
       </div>
-
-      {totalDuration <= 0 ? <p className="player-screen__status">Preparing voice…</p> : null}
-
-      <button
-        type="button"
-        onClick={handlePlayClick}
-        aria-label={isPlaying ? "Pause" : "Play"}
-        className="play-btn"
-      >
-        {isPlaying ? <span className="pause-icon" /> : <span className="play-icon" />}
-      </button>
+      {onToggleSaved || onToggleDownload || onShare ? (
+        <div className={styles.libraryActions}>
+          {onToggleSaved ? (
+            <button type="button" aria-pressed={saved} onClick={onToggleSaved}>
+              {saved ? "Saved" : "Save"}
+            </button>
+          ) : null}
+          {onToggleDownload ? (
+            <button type="button" aria-pressed={downloaded} onClick={onToggleDownload}>
+              {downloaded ? "Offline" : "Keep offline"}
+            </button>
+          ) : null}
+          {onShare ? (
+            <button type="button" onClick={onShare}>
+              Share
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className={styles.pair}>
+        <button type="button" className={styles.pairBtn} onClick={() => startPlayback()}>
+          Play again
+        </button>
+        <button
+          type="button"
+          className={styles.pairBtn}
+          onClick={() => {
+            pausePlayback();
+            discardSnapshotRef.current = true;
+            discardPlaybackSnapshot();
+            onAnother();
+          }}
+        >
+          Another
+        </button>
+      </div>
     </div>
   );
 }
@@ -1339,47 +1304,68 @@ async function consumeGenerateStream(
   throw new Error("Generation stream ended unexpectedly");
 }
 
-interface LoadingViewProps {
-  progress: number;
-}
+const GENERATING_LINES = [
+  "Listening for what you need…",
+  "Finding the right words…",
+  "Setting a slower pace…",
+  "Almost ready",
+];
 
-/**
- * Loading state with breathing circle and phased guidance text.
- */
-function LoadingView({ progress }: LoadingViewProps) {
-  const [phaseIndex, setPhaseIndex] = useState(0);
-  const [phaseVisible, setPhaseVisible] = useState(true);
+function GeneratingStep({
+  failed,
+  progress,
+  onRetry,
+}: {
+  failed: boolean;
+  progress: number;
+  onRetry: () => void;
+}) {
+  const [lineIndex, setLineIndex] = useState(0);
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      setPhaseVisible(false);
-      setTimeout(() => {
-        setPhaseIndex((i) => (i + 1) % LOADING_PHASES.length);
-        setPhaseVisible(true);
-      }, 300);
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, []);
+    if (failed) return;
+    setLineIndex(0);
+    const interval = window.setInterval(() => {
+      setLineIndex((current) => (current + 1) % GENERATING_LINES.length);
+    }, 3200);
+    return () => window.clearInterval(interval);
+  }, [failed]);
 
   return (
-    <div className="app-screen loading-screen">
-      <div className="loading-screen__circle-wrap">
-        <div className="breathing-circle">
-          <div className="breathing-dot" />
-        </div>
+    <div className={`${styles.step} ${styles.stage}`} aria-live="polite">
+      <div className={styles.orb} aria-hidden="true">
+        <span className={styles.ring} />
+        <span className={styles.ring} />
+        <span className={styles.ring} />
+        <span className={styles.dot} />
       </div>
-
-      <p className="loading-screen__phase" style={{ opacity: phaseVisible ? 1 : 0 }}>
-        {LOADING_PHASES[phaseIndex]}
-      </p>
-
-      <div className="loading-screen__progress">
-        <div
-          className="loading-screen__progress-fill"
-          style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-        />
-      </div>
+      {failed ? (
+        <>
+          <p className={styles.err}>
+            The ink did not settle this time.
+            <br />
+            Nothing is lost — try once more.
+          </p>
+          <button type="button" className={styles.retry} onClick={onRetry}>
+            Try again
+          </button>
+        </>
+      ) : (
+        <>
+          <p className={styles.phrase}>{GENERATING_LINES[lineIndex]}</p>
+          <div
+            className={styles.genTrack}
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress)}
+            aria-label="Generation progress"
+          >
+            <span className={styles.genFill} style={{ width: `${Math.min(100, Math.max(0, progress))}%` }} />
+          </div>
+          <p className={styles.wait}>about fifteen seconds</p>
+        </>
+      )}
     </div>
   );
 }
@@ -1393,14 +1379,34 @@ export default function Home() {
   const { user, loading: authLoading } = useAuth();
   const [input, setInput] = useState("");
   const [duration, setDuration] = useState<MeditationDuration>(10);
-  const [state, setState] = useState<AppState>("idle");
-  const [error, setError] = useState<string | null>(null);
+  const [step, setStep] = useState<FlowStep>("index");
+  const [failed, setFailed] = useState(false);
   const [result, setResult] = useState<GenerateResponse | null>(null);
   const [voiceBuffer, setVoiceBuffer] = useState<AudioBuffer | null>(null);
   const [voiceSegmentDurations, setVoiceSegmentDurations] = useState<number[]>([]);
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [playbackSessionId, setPlaybackSessionId] = useState(0);
   const [resumeNotice, setResumeNotice] = useState<string | null>(null);
+  const [recent, setRecent] = useState<RecentSession[]>(() =>
+    (readSessionList("history")?.items ?? []).slice(0, 3).map((item) => ({
+      id: item.id,
+      title: item.title,
+      duration: recentDuration(item.durationSec),
+    })),
+  );
+  const [recentReady, setRecentReady] = useState(() => (readSessionList("history")?.items.length ?? 0) > 0);
+  const [librarySession, setLibrarySession] = useState<{
+    id: string;
+    saved: boolean;
+    downloaded: boolean;
+    position: number;
+  } | null>(null);
+  const generationRef = useRef({
+    categoryId: null as string | null,
+    sceneId: null as string | null,
+    voice: "Ava",
+    music: "Room",
+  });
 
   useEffect(() => {
     try {
@@ -1433,14 +1439,14 @@ export default function Home() {
   /**
    * 点击 Generate：校验输入后进入生成流程。
    */
-  function handleGenerateClick(): void {
-    const trimmed = input.trim();
-    if (!trimmed) {
-      setError("Please share how you're feeling.");
-      return;
-    }
-
-    setError(null);
+  function handleGenerateClick(settings: {
+    categoryId: string | null;
+    sceneId: string | null;
+    voice: string;
+    music: string;
+  }): void {
+    generationRef.current = settings;
+    if (input.trim().length <= 2) return;
     void runGenerate();
   }
 
@@ -1449,14 +1455,10 @@ export default function Home() {
    */
   async function runGenerate(): Promise<void> {
     const trimmed = input.trim();
-    if (!trimmed) {
-      setError("Please share how you're feeling.");
-      setState("idle");
-      return;
-    }
+    if (trimmed.length <= 2) return;
 
-    setState("loading");
-    setError(null);
+    setStep("generating");
+    setFailed(false);
     setResult(null);
     setVoiceBuffer(null);
     setVoiceSegmentDurations([]);
@@ -1490,8 +1492,8 @@ export default function Home() {
       }
 
       if (!validateData.valid) {
-        setError(validateData.reason);
-        setState("idle");
+        console.error("[generate] input rejected:", validateData.reason);
+        setFailed(true);
         return;
       }
 
@@ -1500,7 +1502,14 @@ export default function Home() {
         generateRes = await fetch("/api/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ input: trimmed, duration }),
+          body: JSON.stringify({
+            input: trimmed,
+            duration,
+            voiceId: generationRef.current.voice,
+            musicId: generationRef.current.music,
+            categoryId: generationRef.current.categoryId,
+            sceneId: generationRef.current.sceneId,
+          }),
         });
       } catch (err) {
         console.error("[generate] generate fetch failed:", err);
@@ -1553,16 +1562,25 @@ export default function Home() {
         const seconds = prepared.buffer.duration;
         const { min, max } = TEN_MINUTE_AUDIO_RANGE_SEC;
         if (seconds < min || seconds > max) {
-          console.error("[generate] 10-minute voice outside 8–13 min:", seconds);
+          console.warn("[generate] 10-minute voice outside 8–13 min:", seconds);
         }
       }
 
       setResult(generateData);
+      if (generateData.session_id) {
+        setLibrarySession({
+          id: generateData.session_id,
+          saved: false,
+          downloaded: false,
+          position: 0,
+        });
+      }
       setVoiceBuffer(prepared.buffer);
       setVoiceSegmentDurations(prepared.segmentDurations);
       setPlaybackSessionId((id) => id + 1);
       setLoadingProgress(100);
-      setState("result");
+      setFailed(false);
+      setStep("listening");
     } catch (err) {
       console.error("[generate] runGenerate error:", err);
       if (err instanceof Error) {
@@ -1571,19 +1589,118 @@ export default function Home() {
       } else {
         console.error("[generate] non-Error value:", err);
       }
-      setError(userFacingGenerateError(err));
-      setState("idle");
+      console.error("[generate] facing:", userFacingGenerateError(err));
+      setFailed(true);
     }
   }
 
-  function handleBackFromPlayer() {
+  function handleAnother() {
+    setInput("");
+    setDuration(10);
+    setFailed(false);
     setResult(null);
     setVoiceBuffer(null);
     setVoiceSegmentDurations([]);
-    setState("idle");
+    setLoadingProgress(0);
+    setLibrarySession(null);
+    setStep("index");
+    router.replace("/input");
   }
 
-  if (!user || (authLoading && !voiceBuffer)) {
+  const reportPosition = useCallback((seconds: number) => {
+    if (!librarySession?.id) return;
+    void fetch(`/api/sessions/${librarySession.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ playPositionSec: Math.floor(seconds) }),
+    });
+  }, [librarySession?.id]);
+
+  useEffect(() => {
+    if (!user) return;
+    const id = new URLSearchParams(window.location.search).get("session");
+    if (!id) return;
+    let cancelled = false;
+    void (async () => {
+      const detailRes = await fetch(`/api/sessions/${id}`);
+      if (!detailRes.ok) return;
+      const detail = (await detailRes.json()) as {
+        script: string | null;
+        lines: string[];
+        durationSec: number;
+        savedAt: string | null;
+        downloadedAt: string | null;
+        playPositionSec: number;
+        available: boolean;
+      };
+      if (!detail.available) return;
+      const audioRes = await fetch(`/api/sessions/${id}/audio`);
+      if (!audioRes.ok) return;
+      const audio = (await audioRes.json()) as { segments: GenerateResponse["segments"] };
+      const prepared = await prepareVoiceBuffers(audio.segments);
+      if (cancelled) return;
+      const minutes = Math.round((detail.durationSec || 600) / 60);
+      const durationValue: MeditationDuration =
+        minutes === 5 || minutes === 15 || minutes === 20 ? minutes : 10;
+      setDuration(durationValue);
+      setResult({
+        script: detail.script ?? "",
+        segments: audio.segments,
+        lines: detail.lines ?? [],
+        duration: durationValue,
+        soundscape: "default",
+        word_count: 0,
+        session_id: id,
+      });
+      setVoiceBuffer(prepared.buffer);
+      setVoiceSegmentDurations(prepared.segmentDurations);
+      setLibrarySession({
+        id,
+        saved: Boolean(detail.savedAt),
+        downloaded: Boolean(detail.downloadedAt),
+        position: detail.playPositionSec ?? 0,
+      });
+      setPlaybackSessionId((current) => current + 1);
+      setStep("listening");
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  useEffect(() => {
+    if (!user || step !== "index") return;
+    let cancelled = false;
+    void fetch("/api/sessions?segment=history")
+      .then(async (response) => {
+        if (!response.ok) return;
+        const body = (await response.json()) as CachedSessionList;
+        const items = body.items ?? [];
+        writeSessionList("history", {
+          paid: body.paid ?? true,
+          items,
+          nextCursor: body.nextCursor ?? null,
+        });
+        if (!cancelled) {
+          setRecent(items.slice(0, 3).map((item) => ({
+            id: item.id,
+            title: item.title,
+            duration: recentDuration(item.durationSec),
+          })));
+        }
+      })
+      .catch((error) => {
+        console.error("[home] recent sessions failed:", error);
+      })
+      .finally(() => {
+        if (!cancelled) setRecentReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, step]);
+
+  if (!user || (authLoading && !voiceBuffer) || (step === "index" && !recentReady)) {
     return (
       <div className="flex min-h-dvh flex-1 flex-col items-center justify-center bg-background">
         <p className="text-sm text-muted">Loading…</p>
@@ -1591,34 +1708,95 @@ export default function Home() {
     );
   }
 
+  const listenMeta = `${duration} min`;
+
   return (
-    <div className="flex min-h-dvh flex-1 flex-col bg-background">
-      <main className="flex w-full flex-1 flex-col items-center">
-        {state === "loading" ? (
-          <LoadingView progress={loadingProgress} />
-        ) : state === "result" && result && voiceBuffer ? (
+    <div className={`${styles.shell} ${step === "index" ? styles.shellHome : ""}`}>
+      <div
+        className={`${styles.frame} ${step === "listening" ? styles.frameListen : ""} ${step === "index" ? styles.frameHome : ""}`}
+      >
+        {step === "generating" ? (
+          <GeneratingStep
+            failed={failed}
+            progress={loadingProgress}
+            onRetry={() => void runGenerate()}
+          />
+        ) : step === "listening" && result && voiceBuffer ? (
           <MeditationPlayer
-            key={result.script}
+            key={librarySession?.id ?? result.script}
             script={result.script}
             segments={result.segments}
             voiceBuffer={voiceBuffer}
             segmentDurations={voiceSegmentDurations}
             ambientUrl={DEFAULT_SOUNDSCAPE}
             playbackSessionId={playbackSessionId}
-            onBack={handleBackFromPlayer}
+            lines={result.lines}
+            meta={listenMeta}
+            title={null}
+            onAnother={handleAnother}
+            initialPositionSec={librarySession?.position ?? 0}
+            saved={librarySession?.saved ?? false}
+            downloaded={librarySession?.downloaded ?? false}
+            onPosition={librarySession ? reportPosition : undefined}
+            onToggleSaved={
+              librarySession
+                ? () => {
+                    const next = !librarySession.saved;
+                    setLibrarySession({ ...librarySession, saved: next });
+                    void fetch(`/api/sessions/${librarySession.id}`, {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ saved: next }),
+                    });
+                  }
+                : undefined
+            }
+            onToggleDownload={
+              librarySession
+                ? () => {
+                    const next = !librarySession.downloaded;
+                    void (async () => {
+                      const ok = next
+                        ? await cacheSessionAudio(librarySession.id)
+                        : (await dropCachedAudio(librarySession.id), true);
+                      if (!ok) return;
+                      setLibrarySession({ ...librarySession, downloaded: next });
+                      await fetch(`/api/sessions/${librarySession.id}`, {
+                        method: "PATCH",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ downloaded: next }),
+                      });
+                    })();
+                  }
+                : undefined
+            }
+            onShare={
+              librarySession
+                ? () => {
+                    const url = `${window.location.origin}/input?session=${librarySession.id}`;
+                    if (navigator.share) {
+                      void navigator.share({ url }).catch(() => undefined);
+                      return;
+                    }
+                    void navigator.clipboard.writeText(url);
+                  }
+                : undefined
+            }
           />
         ) : (
-          <ComposeScreen
-            input={input}
-            duration={duration}
-            error={error}
-            onInputChange={setInput}
-            onDurationChange={setDuration}
-            onGenerate={handleGenerateClick}
-          />
+          <>
+            <SessionHome
+              input={input}
+              duration={duration}
+              recent={recent}
+              onInput={setInput}
+              onDuration={setDuration}
+              onGenerate={handleGenerateClick}
+            />
+            <AppTabs />
+          </>
         )}
-      </main>
-
+      </div>
       <WelcomeToast />
       <AppToast message={resumeNotice} />
     </div>
