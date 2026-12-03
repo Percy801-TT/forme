@@ -220,4 +220,4 @@ SCENE-01 到 SCENE-10 全部阻塞。本轮没有在浏览器里逐条点大类�
 
 ## 5. 检查
 
-`npx tsc --noEmit` 通过。全库 eslint 仍有本次之前的报错（播放器 ref、session-home 的 effect）。这次新增的删除文案没有新增 eslint 错误。
+`npx tsc --noEmit` 通过。`npm run build` 通过，28 个页面生成完成。全库 eslint 仍有本次之前的报错（播放器 ref、session-home 的 effect）。这次新增的删除文案没有新增 eslint 错误。
