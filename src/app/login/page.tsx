@@ -1,8 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 
 /** Apple 图标：灰色描边，用于「Continue with Apple」按钮 */
@@ -56,17 +54,10 @@ function GoogleIcon() {
  * 提供 Log in / Create account，以及暂未开放的 Apple / Google 入口。
  */
 export default function LoginPage() {
-  const router = useRouter();
   const { user, loading } = useAuth();
 
-  // 已登录用户无需再看登录首页，进入输入页（官网占用 /）
-  useEffect(() => {
-    if (!loading && user) {
-      router.replace("/input");
-    }
-  }, [loading, user, router]);
-
-  if (loading || user) {
+  // 已登录也留在这一页。从首页点 Sign in 时如果立刻送回 /input，点击会像没有反应。
+  if (loading) {
     return (
       <div className="app-screen login-landing">
         <div className="login-landing__loading">Loading…</div>
@@ -102,6 +93,11 @@ export default function LoginPage() {
         <Link href="/auth/signup" className="login-landing__btn login-landing__btn--outline">
           Create a free account
         </Link>
+        {user ? (
+          <Link href="/input" className="login-landing__btn login-landing__btn--outline">
+            Continue
+          </Link>
+        ) : null}
 
         <p className="login-landing__or">or</p>
 

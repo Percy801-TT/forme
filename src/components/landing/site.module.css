@@ -63,9 +63,18 @@
   gap: 24px;
   height: 76px;
   padding: 0 40px;
+  background: transparent;
+  border-bottom: 1px solid transparent;
+}
+
+.header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
   background: rgba(15, 27, 45, 0.72);
   backdrop-filter: blur(16px);
-  border-bottom: 1px solid transparent;
+  pointer-events: none;
 }
 
 .logo {
@@ -839,7 +848,9 @@
   }
 
   .signIn {
-    display: none;
+    display: inline-flex;
+    min-height: 44px;
+    padding: 0 12px;
   }
 
   .menuButton {

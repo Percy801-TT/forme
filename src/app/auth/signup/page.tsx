@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
@@ -22,10 +22,16 @@ export default function AuthSignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [routing, setRouting] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const keepExistingSession = useRef(false);
 
-  // 已登录：有 profile → /input；确实没有 → /onboarding；查询失败留在本页并提示
+  // 打开页面时已经登录：留在表单。这次注册成功后的跳转仍由提交逻辑处理。
   useEffect(() => {
-    if (authLoading || !user || submitting || profileError) return;
+    if (authLoading) return;
+    if (user && !submitting && !keepExistingSession.current) {
+      keepExistingSession.current = true;
+      return;
+    }
+    if (keepExistingSession.current || !user || submitting || profileError) return;
 
     let cancelled = false;
     setRouting(true);
@@ -137,7 +143,7 @@ export default function AuthSignupPage() {
     );
   }
 
-  if (authLoading || user || routing) {
+  if (authLoading || routing) {
     return (
       <div className="app-screen auth-screen">
         <div className="auth-screen__loading">Loading…</div>
