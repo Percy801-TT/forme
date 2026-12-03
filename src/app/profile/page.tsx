@@ -527,7 +527,7 @@ export default function ProfilePage() {
 
       {confirmDelete ? (
         <div className="profile-confirm" role="dialog" aria-label="Delete account">
-          <p>Delete this account?</p>
+          <p>Delete this account? This cannot be undone. Your sessions and sign-in will be removed.</p>
           <button type="button" disabled={deleting} onClick={() => void deleteAccount()}>
             {deleting ? "Deleting…" : "Delete"}
           </button>
