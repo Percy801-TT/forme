@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { MeditationDuration } from "@/lib/prompts";
-import { WORK_CATEGORIES, type WorkCategory, type WorkScene } from "@/lib/work-scenes";
+import { WORK_CATEGORIES } from "@/lib/work-scenes";
 import styles from "@/app/input/flow.module.css";
 
 const PLACEHOLDER = "Say it the way you'd say it to a friend.";
@@ -71,6 +71,10 @@ export function SessionHome({
   onInput,
   onDuration,
   onGenerate,
+  sceneContext = null,
+  onOpenScene,
+  onOpenRecent,
+  onLeaveScene,
 }: {
   input: string;
   duration: MeditationDuration;
@@ -83,6 +87,10 @@ export function SessionHome({
     voice: string;
     music: string;
   }) => void;
+  sceneContext?: { categoryId: string; sceneId: string } | null;
+  onOpenScene?: (categoryId: string, sceneId: string) => void;
+  onOpenRecent?: (sessionId: string) => void;
+  onLeaveScene?: () => void;
 }) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const caretRef = useRef<number | null>(null);
@@ -93,8 +101,6 @@ export function SessionHome({
   const [voice, setVoice] = useState<Voice>("Ava");
   const [background, setBackground] = useState<Background>("Room");
   const [sheet, setSheet] = useState<Sheet | null>(null);
-  const [momentId, setMomentId] = useState<string | null>(null);
-  const [writingId, setWritingId] = useState<string | null>(null);
   const [flash, setFlash] = useState(false);
   const [undo, setUndo] = useState<UndoSnapshot | null>(null);
   const [dictating, setDictating] = useState(false);
@@ -113,11 +119,11 @@ export function SessionHome({
   }, [input]);
 
   useEffect(() => {
-    if (writingId) return;
+    if (sceneContext) return;
     if (input.trim().length > 0) return;
     setSceneId(null);
     setEdited(false);
-  }, [input, writingId]);
+  }, [input, sceneContext]);
 
   useEffect(() => {
     if (!undo) return;
@@ -213,25 +219,6 @@ export function SessionHome({
     }
   }
 
-  function openMoment(category: WorkCategory) {
-    stopDictation();
-    setMomentId(category.id);
-  }
-
-  function openWriting(category: WorkCategory, scene: WorkScene) {
-    stopDictation();
-    setCategoryId(category.id);
-    setSceneId(scene.id);
-    setWritingId(scene.id);
-    setMomentId(null);
-  }
-
-  function describeMyself() {
-    setMomentId(null);
-    setWritingId(null);
-    window.requestAnimationFrame(() => fieldRef.current?.focus());
-  }
-
   function useStarter(text: string) {
     stopDictation();
     rememberEdit();
@@ -263,9 +250,12 @@ export function SessionHome({
   }
 
   const lengthLabel = LENGTHS.find((item) => item.value === duration)?.label ?? "10 min";
-  const category = WORK_CATEGORIES.find((item) => item.id === categoryId) ?? WORK_CATEGORIES[0];
-  const writingScene = category.scenes.find((scene) => scene.id === writingId) ?? null;
-  const moment = WORK_CATEGORIES.find((item) => item.id === momentId) ?? null;
+  const lockedCategory = sceneContext
+    ? (WORK_CATEGORIES.find((item) => item.id === sceneContext.categoryId) ?? null)
+    : null;
+  const writingScene = lockedCategory?.scenes.find((scene) => scene.id === sceneContext?.sceneId) ?? null;
+  const generateCategoryId = writingScene ? (lockedCategory?.id ?? null) : categoryId;
+  const generateSceneId = writingScene ? writingScene.id : sceneId;
 
   const composer = (
     <div className={`${styles.homeComposer} ${flash ? styles.homeComposerFlash : ""}`}>
@@ -283,29 +273,35 @@ export function SessionHome({
           <button
             type="button"
             className={styles.homeChip}
-            aria-label="Duration"
+            aria-label={`Duration, ${lengthLabel}`}
             aria-expanded={sheet === "length"}
             onClick={() => setSheet("length")}
           >
-            <span>{lengthLabel}</span>
+            <ClockIcon />
+            <span className={styles.homeChipLabel}>Duration</span>
+            <span className={styles.homeChipValue}>{lengthLabel}</span>
           </button>
           <button
             type="button"
             className={styles.homeChip}
-            aria-label="Voice"
+            aria-label={`Voice, ${voice}`}
             aria-expanded={sheet === "voice"}
             onClick={() => setSheet("voice")}
           >
-            <span>{voice}</span>
+            <VoiceIcon />
+            <span className={styles.homeChipLabel}>Voice</span>
+            <span className={styles.homeChipValue}>{voice}</span>
           </button>
           <button
             type="button"
             className={styles.homeChip}
-            aria-label="Background music"
+            aria-label={`Music, ${background}`}
             aria-expanded={sheet === "background"}
             onClick={() => setSheet("background")}
           >
-            <span>{background}</span>
+            <MusicIcon />
+            <span className={styles.homeChipLabel}>Music</span>
+            <span className={styles.homeChipValue}>{background}</span>
           </button>
         </div>
         <div className={styles.homeActions}>
@@ -321,14 +317,18 @@ export function SessionHome({
           <button
             type="button"
             className={styles.homeSend}
-            aria-label="Create my meditation"
             disabled={input.trim().length <= 2}
             onClick={() => {
               stopDictation();
-              onGenerate({ categoryId, sceneId, voice, music: background });
+              onGenerate({
+                categoryId: generateCategoryId,
+                sceneId: generateSceneId,
+                voice,
+                music: background,
+              });
             }}
           >
-            <SendIcon />
+            Create my meditation
           </button>
         </div>
       </div>
@@ -362,11 +362,11 @@ export function SessionHome({
       <div className={styles.home}>
         <div className={styles.writeScroll}>
           <div className={styles.writeTop}>
-            <button type="button" className={styles.writeBack} aria-label="Back" onClick={() => setWritingId(null)}>
+            <button type="button" className={styles.writeBack} aria-label="Back" onClick={() => onLeaveScene?.()}>
               ←
             </button>
             <p className={styles.writeCrumbs}>
-              {category.en} › {writingScene.en}
+              {lockedCategory?.en} › {writingScene.en}
             </p>
           </div>
           <h1 className={styles.writeQuestion}>{writingScene.question}</h1>
@@ -392,8 +392,8 @@ export function SessionHome({
       <div className={styles.homeTopShade} aria-hidden="true" />
       <header className={styles.homeBrandBar}>
         <p className={styles.homeBrand}>For Me</p>
-        <Link className={styles.homeSignIn} href="/login">
-          Sign in
+        <Link href="/app/me" className={styles.homeSignIn}>
+          You
         </Link>
       </header>
       {undo ? (
@@ -411,15 +411,17 @@ export function SessionHome({
             <section className={styles.homeRecent} aria-label="Recent">
               <div className={styles.homeRecentHead}>
                 <h2 className={styles.homeKicker}>RECENT</h2>
-                <a className={styles.homeSeeAll} href="/library">
+                <a className={styles.homeSeeAll} href="/app/library">
                   See all
                 </a>
               </div>
               <ul className={styles.homeRecentList}>
                 {recent.map((session) => (
-                  <li key={session.id} className={styles.homeRecentRow}>
-                    <span className={styles.homeRecentTitle}>{session.title}</span>
-                    <span className={styles.homeRecentTime}>{session.duration}</span>
+                  <li key={session.id}>
+                    <button type="button" className={styles.homeRecentRow} onClick={() => onOpenRecent?.(session.id)}>
+                      <span className={styles.homeRecentTitle}>{session.title}</span>
+                      <span className={styles.homeRecentTime}>{session.duration}</span>
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -434,8 +436,11 @@ export function SessionHome({
                 key={item.id}
                 type="button"
                 className={styles.homeScene}
-                aria-expanded={moment?.id === item.id}
-                onClick={() => openMoment(item)}
+                onClick={() => {
+                  const scene = item.scenes[0];
+                  if (!scene) return;
+                  onOpenScene?.(item.id, scene.id);
+                }}
               >
                 <img className={styles.homeScenePhoto} src={item.scenes[0]?.image ?? ""} alt="" />
                 <span className={styles.homeSceneName}>{item.en}</span>
@@ -446,32 +451,6 @@ export function SessionHome({
         </section>
       </div>
       {settings}
-      {moment ? (
-        <div className={styles.momentRoot}>
-          <button type="button" className={styles.momentBackdrop} aria-label="Close" onClick={() => setMomentId(null)} />
-          <div className={styles.momentSheet} role="dialog" aria-label={moment.en}>
-            <div className={styles.momentList}>
-              {moment.scenes.map((scene) => (
-                <button
-                  key={scene.id}
-                  type="button"
-                  className={styles.momentRow}
-                  onClick={() => openWriting(moment, scene)}
-                >
-                  <span className={styles.momentCopy}>
-                    <span className={styles.momentName}>{scene.en}</span>
-                    <span className={styles.momentDesc}>{scene.description}</span>
-                  </span>
-                  <ChevronIcon />
-                </button>
-              ))}
-            </div>
-            <button type="button" className={`${styles.momentRow} ${styles.momentOwn}`} onClick={describeMyself}>
-              <span className={styles.momentName}>None of these — describe it myself</span>
-            </button>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -548,27 +527,39 @@ function SettingSheet({
   );
 }
 
+function ClockIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <circle cx="12" cy="12" r="8" />
+      <path d="M12 8v4.5l2.6 1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function VoiceIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.2" />
+      <path d="M6.2 19.2c.7-3.1 2.8-4.6 5.8-4.6s5.1 1.5 5.8 4.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function MusicIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+      <path d="M9 17.5V6.2L18 4.5v11" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="6.8" cy="17.5" r="2.2" />
+      <circle cx="15.8" cy="15.5" r="2.2" />
+    </svg>
+  );
+}
+
 function MicIcon() {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
       <rect x="9" y="3" width="6" height="11" rx="3" />
       <path d="M6 11a6 6 0 0 0 12 0M12 17v3" />
-    </svg>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-      <path d="M9 6l6 6-6 6" />
-    </svg>
-  );
-}
-
-function SendIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M4 12 L20 5 L13 20 L11.2 13.2 Z" fill="currentColor" />
     </svg>
   );
 }

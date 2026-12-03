@@ -1,59 +1,31 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useAuth } from "@/lib/auth-context";
-import { resolvePostAuthPath } from "@/lib/post-auth-redirect";
 import { supabase } from "@/lib/supabase";
 
 /**
  * 邮箱 + 密码登录页。
- * 登录成功后按 profile 昵称分流：有昵称 → /input，否则 → /onboarding。
+ * 登录成功后进入主页；若从 /app 被拦下，则回到原来的路径。
  */
+function pathAfterLogin(): string {
+  const next = new URLSearchParams(window.location.search).get("next");
+  if (!next || next.includes("://") || next.startsWith("//")) return "/app";
+  if (next === "/app" || next.startsWith("/app/") || next.startsWith("/app?")) return next;
+  return "/app";
+}
+
 export default function AuthLoginPage() {
   const router = useRouter();
-  const { user, loading: authLoading } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [routing, setRouting] = useState(false);
-  const [profileError, setProfileError] = useState<string | null>(null);
-  const keepExistingSession = useRef(false);
-
-  // 打开页面时已经登录：留在表单，避免 Sign in 点进来又被送走。
-  // 这次提交后新出现的会话仍按 profile 进入 /input 或 /onboarding。
-  useEffect(() => {
-    if (authLoading) return;
-    if (user && !submitting && !keepExistingSession.current) {
-      keepExistingSession.current = true;
-      return;
-    }
-    if (keepExistingSession.current || !user || submitting || profileError) return;
-
-    let cancelled = false;
-    setRouting(true);
-
-    void (async () => {
-      const result = await resolvePostAuthPath(user.id);
-      if (cancelled) return;
-      if (!result.ok) {
-        setProfileError(result.message);
-        setRouting(false);
-        return;
-      }
-      router.replace(result.path);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authLoading, user, submitting, profileError, router]);
 
   /**
-   * 提交登录：signInWithPassword → resolvePostAuthPath → /input 或 /onboarding
+   * 提交登录：signInWithPassword 成功后进入主页或原先要访问的 /app 路径。
    */
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -82,29 +54,7 @@ export default function AuthLoginPage() {
       return;
     }
 
-    const result = await resolvePostAuthPath(data.user.id);
-    if (!result.ok) {
-      setSubmitting(false);
-      setError(result.message);
-      return;
-    }
-    router.replace(result.path);
-  }
-
-  if (profileError) {
-    return (
-      <div className="app-screen auth-screen">
-        <p className="auth-screen__error">{profileError}</p>
-      </div>
-    );
-  }
-
-  if (authLoading || routing) {
-    return (
-      <div className="app-screen auth-screen">
-        <div className="auth-screen__loading">Loading…</div>
-      </div>
-    );
+    router.replace(pathAfterLogin());
   }
 
   return (
@@ -114,9 +64,11 @@ export default function AuthLoginPage() {
         type="button"
         className="auth-screen__back"
         aria-label="Back to login home"
-        onClick={() => router.push("/login")}
+        onClick={() => router.push("/auth")}
       >
-        ←
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+          <path d="M11.5 3.5 6 9l5.5 5.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
       </button>
 
       <div className="auth-screen__content">
@@ -147,9 +99,7 @@ export default function AuthLoginPage() {
             <span className="auth-screen__forgot-link">Forgot password?</span>
           </p>
 
-          {(error || profileError) && (
-            <p className="auth-screen__error">{error ?? profileError}</p>
-          )}
+          {error ? <p className="auth-screen__error">{error}</p> : null}
 
           <button type="submit" className="auth-screen__submit" disabled={submitting}>
             {submitting ? "Logging in…" : "Log in"}
@@ -158,7 +108,7 @@ export default function AuthLoginPage() {
 
         <p className="auth-screen__switch">
           Don&apos;t have an account?{" "}
-          <Link href="/auth/signup" className="auth-screen__switch-link">
+          <Link href="/auth/register" className="auth-screen__switch-link">
             Sign up
           </Link>
         </p>

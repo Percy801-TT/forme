@@ -35,7 +35,6 @@ export default function SubscriptionPage() {
   const { user, loading: authLoading } = useAuth();
 
   const [sub, setSub] = useState<SubscriptionResponse | null>(null);
-  const [loadingSub, setLoadingSub] = useState(true);
   const [selected, setSelected] = useState<PlanChoice>("trial");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -43,7 +42,7 @@ export default function SubscriptionPage() {
   // 未登录 → 登录页
   useEffect(() => {
     if (!authLoading && !user) {
-      router.replace("/login");
+      router.replace("/auth/login?next=/app");
     }
   }, [authLoading, user, router]);
 
@@ -54,7 +53,6 @@ export default function SubscriptionPage() {
     let cancelled = false;
 
     async function load(): Promise<void> {
-      setLoadingSub(true);
       try {
         const res = await fetch("/api/subscription");
         if (!res.ok) throw new Error("Failed to load subscription");
@@ -68,8 +66,6 @@ export default function SubscriptionPage() {
       } catch (err) {
         console.error("[subscription page]", err);
         if (!cancelled) setError("Could not load plan info.");
-      } finally {
-        if (!cancelled) setLoadingSub(false);
       }
     }
 
@@ -123,7 +119,7 @@ export default function SubscriptionPage() {
 
     if (selected === "trial") {
       if (!trialSelectable) return;
-      router.push("/input");
+      router.push("/app");
       return;
     }
 
@@ -152,13 +148,7 @@ export default function SubscriptionPage() {
     }
   }
 
-  if (authLoading || !user || loadingSub) {
-    return (
-      <div className="app-screen subscription-page">
-        <div className="subscription-page__loading">Loading…</div>
-      </div>
-    );
-  }
+  if (!user) return null;
 
   return (
     <div className="app-screen subscription-page">
@@ -167,7 +157,7 @@ export default function SubscriptionPage() {
         type="button"
         className="subscription-page__back"
         aria-label="Back to profile"
-        onClick={() => router.push("/profile")}
+        onClick={() => router.push("/app/me")}
       >
         ←
       </button>

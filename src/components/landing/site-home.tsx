@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { EnterLink } from "./enter-link";
 import { SiteHeader } from "./site-header";
 import styles from "./site.module.css";
 
@@ -86,9 +87,7 @@ export function SiteHome({ fontClass }: { fontClass: string }) {
                 quiet soundscape. Five, ten, or fifteen minutes that belong to right now.
               </p>
               <div className={styles.heroActions}>
-                <Link href="/login" className={styles.btn}>
-                  Get started
-                </Link>
+                <EnterLink className={styles.btn}>Get started</EnterLink>
                 <a href="#how" className={`${styles.btn} ${styles.btnGhost}`}>
                   How it works
                 </a>
@@ -199,9 +198,7 @@ export function SiteHome({ fontClass }: { fontClass: string }) {
                   $0 <span>for 7 days</span>
                 </p>
                 <p>Listen right away. After the trial, continue only if you pick Monthly or Yearly.</p>
-                <Link href="/login" className={`${styles.btn} ${styles.btnDark}`}>
-                  Get started
-                </Link>
+                <EnterLink className={`${styles.btn} ${styles.btnDark}`}>Get started</EnterLink>
               </article>
               <article className={styles.plan}>
                 <h3 className={styles.planName}>Monthly</h3>
@@ -209,9 +206,7 @@ export function SiteHome({ fontClass }: { fontClass: string }) {
                   $14.99 <span>/ month</span>
                 </p>
                 <p>Unlimited sessions, billed each month. Cancel whenever you like.</p>
-                <Link href="/login" className={`${styles.btn} ${styles.btnDark}`}>
-                  Get started
-                </Link>
+                <EnterLink className={`${styles.btn} ${styles.btnDark}`}>Get started</EnterLink>
               </article>
               <article className={`${styles.plan} ${styles.planFeatured}`}>
                 <h3 className={styles.planName}>
@@ -221,9 +216,7 @@ export function SiteHome({ fontClass }: { fontClass: string }) {
                   $89.99 <span>/ year</span>
                 </p>
                 <p>About $7.50 a month, billed once a year. The same sessions, a quieter price.</p>
-                <Link href="/login" className={styles.btn}>
-                  Get started
-                </Link>
+                <EnterLink className={styles.btn}>Get started</EnterLink>
               </article>
             </div>
           </div>
@@ -289,7 +282,7 @@ export function SiteHome({ fontClass }: { fontClass: string }) {
             <a href="#how">How it works</a>
             <a href="#pricing">Pricing</a>
             <a href="#faq">FAQ</a>
-            <Link href="/login">Sign in</Link>
+            <EnterLink hideWhenSignedIn>Sign in</EnterLink>
           </div>
           <div>
             <h2>Legal</h2>

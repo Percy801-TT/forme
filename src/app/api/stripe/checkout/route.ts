@@ -42,7 +42,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const url = await createCheckoutSession(
       user.id,
       stripePriceId,
-      `${origin}/input`,
+      `${origin}/app`,
       `${origin}/subscription`,
     );
 

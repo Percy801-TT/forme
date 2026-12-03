@@ -19,6 +19,17 @@
   padding: 28px 18px 116px;
 }
 
+.back {
+  width: 32px;
+  height: 32px;
+  margin: 0 0 8px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.34);
+  color: #14293a;
+  font-size: 18px;
+}
+
 .heading {
   margin: 0 0 16px;
   font-family: Georgia, "Iowan Old Style", serif;
