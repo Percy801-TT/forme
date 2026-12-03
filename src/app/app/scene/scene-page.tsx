@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { AppTabs } from "@/components/app-tabs";
 import { SessionHome } from "@/components/session-home";
 import { startGeneration } from "@/lib/generation-job";
 import type { MeditationDuration } from "@/lib/prompts";
@@ -41,7 +40,6 @@ export default function ScenePage() {
             router.push("/app/generating");
           }}
         />
-        <AppTabs />
       </div>
     </div>
   );

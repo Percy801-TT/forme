@@ -2,6 +2,7 @@
 
 import { useEffect, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { AppShell } from "@/app/app/app-shell";
 import { useAuth } from "@/lib/auth-context";
 
 /**
@@ -30,5 +31,9 @@ export default function AppSectionLayout({ children }: { children: ReactNode }) 
 
   if (!user) return <div className="app-section" />;
 
-  return <div className="app-section">{children}</div>;
+  return (
+    <div className="app-section">
+      <AppShell>{children}</AppShell>
+    </div>
+  );
 }

@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AppTabs } from "@/components/app-tabs";
 import { SessionHome, type RecentSession } from "@/components/session-home";
 import { WelcomeToast } from "@/components/welcome-toast";
 import { useAuth } from "@/lib/auth-context";
@@ -80,7 +79,6 @@ export default function AppHomePage() {
           }}
           onOpenRecent={(sessionId) => router.push(`/app/player?session=${encodeURIComponent(sessionId)}`)}
         />
-        <AppTabs />
       </div>
       <WelcomeToast />
     </div>

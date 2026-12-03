@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AppTabs } from "@/components/app-tabs";
 import { audioIsCached, cacheSessionAudio, dropCachedAudio } from "@/components/audio-cache";
 import { useAuth } from "@/lib/auth-context";
 import { readSessionList, writeSessionList, type CachedSession } from "@/lib/session-list-cache";
@@ -446,7 +445,6 @@ export default function LibraryPage() {
         </div>
       ) : null}
       </div>
-      <AppTabs />
     </div>
   );
 }

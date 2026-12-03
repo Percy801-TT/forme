@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { User } from "@supabase/supabase-js";
-import { AppTabs } from "@/components/app-tabs";
 import { AppToast } from "@/components/app-toast";
 import { ProfileEditDrawer } from "@/components/profile-edit-drawer";
 import { useAuth } from "@/lib/auth-context";
@@ -541,7 +540,6 @@ export default function ProfilePage() {
         </div>
       ) : null}
 
-      <AppTabs />
       <ProfileEditDrawer
         open={editField !== null}
         field={editField}
