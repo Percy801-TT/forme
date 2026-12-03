@@ -322,6 +322,7 @@ export function SessionHome({
             type="button"
             className={styles.homeSend}
             aria-label="Create my meditation"
+            disabled={input.trim().length <= 2}
             onClick={() => {
               stopDictation();
               onGenerate({ categoryId, sceneId, voice, music: background });

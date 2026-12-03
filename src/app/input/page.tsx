@@ -102,7 +102,7 @@ interface MeditationPlayerProps {
 /** Maps generation failures to copy the listener can act on. */
 function userFacingGenerateError(err: unknown): string {
   const message = err instanceof Error ? err.message : "";
-  if (/^Please |^Validate |^Duration |^Input |^Generation failed \(HTTP/.test(message)) {
+  if (/^Please |^Validate |^Duration |^Input |^Generation failed \(HTTP|trial has ended|Subscribe to keep going|Couldn't check your plan/i.test(message)) {
     return message;
   }
   if (/script is empty|script was empty/i.test(message)) {
@@ -1313,10 +1313,12 @@ const GENERATING_LINES = [
 
 function GeneratingStep({
   failed,
+  failureMessage,
   progress,
   onRetry,
 }: {
   failed: boolean;
+  failureMessage: string | null;
   progress: number;
   onRetry: () => void;
 }) {
@@ -1342,9 +1344,13 @@ function GeneratingStep({
       {failed ? (
         <>
           <p className={styles.err}>
-            The ink did not settle this time.
-            <br />
-            Nothing is lost — try once more.
+            {failureMessage ?? (
+              <>
+                The ink did not settle this time.
+                <br />
+                Nothing is lost — try once more.
+              </>
+            )}
           </p>
           <button type="button" className={styles.retry} onClick={onRetry}>
             Try again
@@ -1381,6 +1387,8 @@ export default function Home() {
   const [duration, setDuration] = useState<MeditationDuration>(10);
   const [step, setStep] = useState<FlowStep>("index");
   const [failed, setFailed] = useState(false);
+  const [failureMessage, setFailureMessage] = useState<string | null>(null);
+  const generateLock = useRef(false);
   const [result, setResult] = useState<GenerateResponse | null>(null);
   const [voiceBuffer, setVoiceBuffer] = useState<AudioBuffer | null>(null);
   const [voiceSegmentDurations, setVoiceSegmentDurations] = useState<number[]>([]);
@@ -1446,6 +1454,7 @@ export default function Home() {
     music: string;
   }): void {
     generationRef.current = settings;
+    if (generateLock.current || step === "generating") return;
     if (input.trim().length <= 2) return;
     void runGenerate();
   }
@@ -1455,10 +1464,12 @@ export default function Home() {
    */
   async function runGenerate(): Promise<void> {
     const trimmed = input.trim();
-    if (trimmed.length <= 2) return;
+    if (trimmed.length <= 2 || generateLock.current) return;
+    generateLock.current = true;
 
     setStep("generating");
     setFailed(false);
+    setFailureMessage(null);
     setResult(null);
     setVoiceBuffer(null);
     setVoiceSegmentDurations([]);
@@ -1589,8 +1600,12 @@ export default function Home() {
       } else {
         console.error("[generate] non-Error value:", err);
       }
-      console.error("[generate] facing:", userFacingGenerateError(err));
+      const facing = userFacingGenerateError(err);
+      console.error("[generate] facing:", facing);
+      setFailureMessage(facing);
       setFailed(true);
+    } finally {
+      generateLock.current = false;
     }
   }
 
@@ -1718,6 +1733,7 @@ export default function Home() {
         {step === "generating" ? (
           <GeneratingStep
             failed={failed}
+            failureMessage={failureMessage}
             progress={loadingProgress}
             onRetry={() => void runGenerate()}
           />
