@@ -5,9 +5,9 @@ import { usePathname } from "next/navigation";
 import styles from "@/app/input/flow.module.css";
 
 const TABS = [
-  { href: "/input", label: "Meditation", icon: "meditation", match: (path: string) => path === "/input" },
-  { href: "/library", label: "Library", icon: "library", match: (path: string) => path.startsWith("/library") },
-  { href: "/you", label: "You", icon: "you", match: (path: string) => path === "/you" || path.startsWith("/profile") },
+  { href: "/app", label: "Meditation", icon: "meditation", match: (path: string) => path === "/app" },
+  { href: "/app/library", label: "Library", icon: "library", match: (path: string) => path.startsWith("/app/library") },
+  { href: "/app/me", label: "You", icon: "you", match: (path: string) => path.startsWith("/app/me") },
 ];
 
 export function AppTabs() {

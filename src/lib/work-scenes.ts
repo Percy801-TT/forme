@@ -333,6 +333,14 @@ const WORK_CATEGORY_SOURCE: CategorySource[] = [
   },
 ];
 
+export function findWorkCategory(categoryId: string): WorkCategory | undefined {
+  return WORK_CATEGORIES.find((category) => category.id === categoryId);
+}
+
+export function findWorkScene(categoryId: string, sceneId: string): WorkScene | undefined {
+  return findWorkCategory(categoryId)?.scenes.find((scene) => scene.id === sceneId);
+}
+
 export const WORK_CATEGORIES: WorkCategory[] = WORK_CATEGORY_SOURCE.map((category) => ({
   ...category,
   description: CATEGORY_DESCRIPTION[category.id] ?? "",

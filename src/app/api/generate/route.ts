@@ -14,8 +14,10 @@ import {
   type MeditationDuration,
 } from "@/lib/prompts";
 import { findCategory, findScene } from "@/lib/scenes";
+import { findWorkCategory, findWorkScene } from "@/lib/work-scenes";
 import { createSupabaseRouteClient } from "@/lib/supabase-server";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
+import { generationAccess } from "@/lib/session-api";
 import { sessionAudioUrl, uploadSessionAudio } from "@/lib/session-audio";
 import { countScriptWords, normalizePauseMarkers, scriptToDisplayLines } from "@/lib/script";
 
@@ -54,7 +56,21 @@ interface GenerateRequest {
 /** Appends the chosen situation when the listener picked a scene. */
 function scenePrompt(body: GenerateRequest): string {
   if (typeof body.sceneId !== "string" || body.sceneId.length === 0) return "";
-  const categoryId = typeof body.sceneCategory === "string" ? body.sceneCategory : "";
+  const categoryId =
+    (typeof body.categoryId === "string" && body.categoryId.length > 0
+      ? body.categoryId
+      : typeof body.sceneCategory === "string"
+        ? body.sceneCategory
+        : "");
+  const workScene = findWorkScene(categoryId, body.sceneId);
+  const workCategory = findWorkCategory(categoryId);
+  if (workCategory && workScene) {
+    return [
+      `The listener chose this situation: ${workCategory.en} — ${workScene.en}.`,
+      `What they are after, in their own words: ${workScene.question}`,
+      "Write toward that state without promising it. Do not name the goal back to them more than once.",
+    ].join("\n");
+  }
   const category = findCategory(categoryId);
   const scene = findScene(categoryId, body.sceneId);
   if (!category || !scene) return "";
@@ -412,6 +428,12 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const input = body.input.trim();
+  if (input.length === 0) {
+    return new Response(JSON.stringify({ error: "Input is required" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
   const signal = request.signal;
   let userId: string | null = null;
   try {
@@ -422,6 +444,16 @@ export async function POST(request: Request): Promise<Response> {
     userId = user?.id ?? null;
   } catch (error) {
     console.error("[generate] auth lookup failed:", error);
+  }
+
+  if (userId) {
+    const access = await generationAccess(userId);
+    if (!access.ok) {
+      return new Response(JSON.stringify({ error: access.error }), {
+        status: 403,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
   }
 
 

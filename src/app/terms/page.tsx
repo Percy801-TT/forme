@@ -15,7 +15,7 @@ export default function TermsPage() {
         <Link href="/" className={styles.logo}>
           FOR ME
         </Link>
-        <Link href="/login" className={styles.btn}>
+        <Link href="/auth" className={styles.btn}>
           Get started
         </Link>
       </header>

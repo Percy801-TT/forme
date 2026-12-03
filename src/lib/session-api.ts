@@ -59,6 +59,32 @@ export async function userIsPaid(userId: string): Promise<boolean> {
   return data?.status === "active";
 }
 
+const TRIAL_ENDED = "Your trial has ended. Subscribe to keep going.";
+
+/** Whether this account may start a generation. Uses the subscription row, not the device clock. */
+export async function generationAccess(
+  userId: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const admin = getSupabaseAdmin();
+  const { data, error } = await admin
+    .from("subscriptions")
+    .select("status, trial_end")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error) {
+    console.error("[generate] subscription lookup failed:", error.message);
+    return { ok: false, error: "Couldn't check your plan. Please try again." };
+  }
+  if (!data) return { ok: false, error: TRIAL_ENDED };
+  if (data.status === "active") return { ok: true };
+  if (data.status === "trialing") {
+    const end = typeof data.trial_end === "string" ? new Date(data.trial_end).getTime() : 0;
+    if (Number.isFinite(end) && end > Date.now()) return { ok: true };
+    return { ok: false, error: TRIAL_ENDED };
+  }
+  return { ok: false, error: TRIAL_ENDED };
+}
+
 export function toListItem(row: SessionRow, available: boolean): SessionListItem {
   return {
     id: row.id,

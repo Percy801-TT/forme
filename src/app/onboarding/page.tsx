@@ -27,7 +27,7 @@ export default function OnboardingPage() {
   // 未登录 → 登录页
   useEffect(() => {
     if (!loading && !user) {
-      router.replace("/login");
+      router.replace("/auth/login");
     }
   }, [loading, user, router]);
 
@@ -44,7 +44,7 @@ export default function OnboardingPage() {
         return;
       }
       if (result.path === "/input") {
-        router.replace("/input");
+        router.replace("/app");
       }
     })();
 
@@ -70,7 +70,7 @@ export default function OnboardingPage() {
     if (!canContinue || !ageRange) return;
 
     if (!user) {
-      router.replace("/login");
+      router.replace("/auth/login");
       return;
     }
 
@@ -138,16 +138,10 @@ export default function OnboardingPage() {
     await refreshProfile();
     sessionStorage.setItem(WELCOME_TOAST_KEY, trimmedName);
     setSubmitting(false);
-    router.replace("/input");
+    router.replace("/app");
   }
 
-  if (loading || !user) {
-    return (
-      <div className="app-screen onboarding-screen">
-        <div className="onboarding-screen__loading">Loading…</div>
-      </div>
-    );
-  }
+  if (!user) return null;
 
   return (
     <div className="app-screen onboarding-screen">
@@ -158,7 +152,7 @@ export default function OnboardingPage() {
         type="button"
         className="onboarding-screen__back"
         aria-label="Back to login"
-        onClick={() => router.push("/login")}
+        onClick={() => router.push("/auth")}
       >
         ←
       </button>

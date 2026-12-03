@@ -51,7 +51,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
 
     const origin = new URL(request.url).origin;
-    const url = await createPortalSession(customerId, `${origin}/profile`);
+    const url = await createPortalSession(customerId, `${origin}/app/me`);
 
     return NextResponse.json({ url });
   } catch (err) {

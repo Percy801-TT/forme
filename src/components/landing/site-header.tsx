@@ -11,7 +11,7 @@ const LINKS = [
 ];
 
 /**
- * Marketing header. In-page links scroll smoothly; Sign in and Get started go to /login.
+ * Marketing header. The top-right action is Sign in.
  */
 export function SiteHeader() {
   const [open, setOpen] = useState(false);
@@ -50,11 +50,8 @@ export function SiteHeader() {
       </nav>
 
       <div className={styles.headerActions}>
-        <Link href="/login" className={styles.signIn}>
+        <Link href="/auth" className={styles.signIn}>
           Sign in
-        </Link>
-        <Link href="/login" className={styles.btn}>
-          Get started
         </Link>
         <button
           type="button"
@@ -76,7 +73,7 @@ export function SiteHeader() {
               {link.label}
             </a>
           ))}
-          <Link href="/login">Sign in</Link>
+          <Link href="/auth">Sign in</Link>
         </nav>
       )}
     </>
